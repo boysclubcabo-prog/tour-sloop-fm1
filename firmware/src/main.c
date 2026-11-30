@@ -313,6 +313,7 @@ UI_SMALL static void fm1_main(void)
                 fm1_enter_uboot();
             }
         }
+        tour_poll();                                    /* GLO + SAVE held 1 s: FM-1 TOUR on / off (tour.c) */
 #if FELUCCA_OTA
         ed_service();                                   /* web editor SysEx */
         ota_service();                                  /* M-UPGRADE handshake */
@@ -351,7 +352,10 @@ UI_SMALL static void fm1_main(void)
         ui_input();
         felucca_dbg.stage = 2;
         ui_leds();
-        ui_draw();
+        if (tour_on)
+            tour_frame();                               /* FM-1 TOUR: the gig, SLOOP still playing underneath */
+        else
+            ui_draw();
         felucca_dbg.stage = 8;
         autosave_tick();                                /* the working project into flash, when quiet */
 #if FELUCCA_ARRANGER
