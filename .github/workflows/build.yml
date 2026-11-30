@@ -1,0 +1,94 @@
+# Builds the tour SLOOP firmware on Linux and makes the installer site.
+# Every push: the "tour-firmware" artifact (the .fwsc package and the site).
+# Pushes to main also publish the installer to GitHub Pages
+# (Settings > Pages > Source: GitHub Actions, once).
+name: Build firmware
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      JIELI_TOOLCHAIN: /home/runner/jieli/toolchain
+      AC79_SDK: /home/runner/ac79
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Python packages
+        run: pip install pillow numpy
+
+      - name: Cache JieLi toolchain and SDK files
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /home/runner/jieli
+            /home/runner/ac79
+          key: jieli-linux-ac79-v1.2.1-v1
+
+      - name: JieLi toolchain
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: sh tools/get_toolchain.sh "/home/runner/jieli"
+
+      - name: JieLi AC79 SDK (the three files the package needs)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse --branch AC79NN_SDK_V1.2.1_2023-12-13 \
+              https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK.git "$AC79_SDK"
+          git -C "$AC79_SDK" sparse-checkout set cpu/wl82/tools
+          ls -la "$AC79_SDK/cpu/wl82/tools/uboot.boot"
+
+      - name: Build
+        run: sh build.sh
+
+      - name: Boot splash renders (host test)
+        run: |
+          mkdir -p build/host
+          cc -O1 -w -Ibuild/gen -Ifirmware/src -Ifirmware/hal -o build/host/ui_pages_test tests/ui_pages_test.c -lm
+          build/host/ui_pages_test build/host | tail -1
+          python3 -c "from PIL import Image; Image.open('build/host/page-splash.ppm').save('build/splash.png')"
+
+      - name: Installer site
+        run: python3 web/make_site.py build/felucca.fwsc dev build/site
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tour-firmware
+          path: |
+            build/felucca.fwsc
+            build/splash.png
+            build/site
+          if-no-files-found: error
+
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: build/site
+
+  pages:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
